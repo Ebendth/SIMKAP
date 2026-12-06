@@ -68,13 +68,17 @@ kbd{background:#fff;border:1px solid #bbb;border-bottom-width:2px;border-radius:
   <div>Rechts: <kbd>D</kbd> oder <kbd>→</kbd> · Handy: rechte Bildschirmhälfte</div>
  </div>
  <p><b>Ertönt ein Piepton</b> (gleichzeitig oder kurz nach dem Pfeil), <b>darfst du nicht drücken</b>. Warte nicht auf den Ton: Reagiere immer so schnell wie möglich, der Ton kommt nur manchmal. Ton einschalten!</p>
+ <div class="row"><b>Variante:</b>
+  <label><input type="radio" name="var" id="varKlass" checked> Klassisch – Piepton kurz nach dem Pfeil (passt sich an)</label>
+  <label><input type="radio" name="var" id="varTempo"> Tempo – Piepton gleichzeitig mit dem Pfeil, Reaktionszeit zählt</label>
+ </div>
  <div class="row">
   <label>Durchgänge <input type="number" id="setN" min="10" max="600" value="200"></label>
   <label>Anteil mit Piepton <input type="number" id="setStop" min="0" max="50" value="25"> %</label>
   <label>Zeit zum Reagieren <input type="number" id="setWin" min="0.5" max="3" step="0.1" value="1"> s</label>
  </div>
  <div class="row">
-  <label><input type="checkbox" id="setAdapt" checked> Piepton-Verzögerung passt sich an (wird schwerer, wenn du gut stoppst)</label>
+  <label id="adaptRow"><input type="checkbox" id="setAdapt" checked> Piepton-Verzögerung passt sich an (wird schwerer, wenn du gut stoppst)</label>
   <label><input type="checkbox" id="setFb"> Übungsmodus: grün/rot nach jedem Durchgang</label>
  </div>
  <p class="note" id="info"></p>
@@ -116,11 +120,14 @@ function show(what){
 }
 
 // --- Einstellungen
-function settings(){return{n:Math.max(10,Math.round(+$('setN').value||200)),stop:Math.min(50,Math.max(0,+$('setStop').value||0)),win:Math.max(0.5,+$('setWin').value||1),adapt:$('setAdapt').checked,fb:$('setFb').checked};}
+function settings(){return{n:Math.max(10,Math.round(+$('setN').value||200)),stop:Math.min(50,Math.max(0,+$('setStop').value||0)),win:Math.max(0.5,+$('setWin').value||1),adapt:$('setAdapt').checked,fb:$('setFb').checked,variant:$('varTempo').checked?'tempo':'klassisch'};}
 function info(){const s=settings();const avg=(FIX+s.win*1000+(ITI_MIN+ITI_MAX)/2)/1000;
-  $('info').textContent=s.n+' Durchgänge, davon ca. '+Math.round(s.n*s.stop/100)+' mit Piepton. Dauer ca. '+fmt(s.n*avg)+' Minuten.';store('stop_set',s);}
+  $('adaptRow').style.display=s.variant==='tempo'?'none':'';
+  $('info').textContent=(s.variant==='tempo'?'Tempo-Variante: Der Piepton kommt gleichzeitig mit dem Pfeil. Bewertet werden Fehler und Reaktionszeit. ':'')+s.n+' Durchgänge, davon ca. '+Math.round(s.n*s.stop/100)+' mit Piepton. Dauer ca. '+fmt(s.n*avg)+' Minuten.';store('stop_set',s);}
+function setVariant(v){ const w=$('setWin'); if(v==='tempo'&&+w.value===1) w.value=0.8; if(v==='klassisch'&&+w.value===0.8) w.value=1; info(); }
+$('varKlass').addEventListener('change',()=>setVariant('klassisch')); $('varTempo').addEventListener('change',()=>setVariant('tempo'));
 ['setN','setStop','setWin','setAdapt','setFb'].forEach(id=>$(id).addEventListener('input',info));
-(function(){const s=load('stop_set',null);if(s){$('setN').value=s.n;$('setStop').value=s.stop;$('setWin').value=s.win;$('setAdapt').checked=s.adapt!==false;$('setFb').checked=!!s.fb;}info();})();
+(function(){const s=load('stop_set',null);if(s){$('setN').value=s.n;$('setStop').value=s.stop;$('setWin').value=s.win;$('setAdapt').checked=s.adapt!==false;$('setFb').checked=!!s.fb;if(s.variant==='tempo')$('varTempo').checked=true;}info();})();
 
 // --- Durchgänge erzeugen: Richtung zufällig, Stop-Durchgänge gleichmäßig verteilt, nie zwei Stopps hintereinander
 function genTrials(n,stopPct){
@@ -153,14 +160,14 @@ function loop(){
   if(R.phase==='iti' && now>=R.next){ nextTrial(now); }
   else if(R.phase==='fix' && now>=R.next){
     const T=R.trials[R.i]; R.phase='arrow'; show(T.dir); T.on=now; R.next=now+R.s.win*1000;
-    if(T.stop){ T.ssd=R.ssd; const a=audio(); if(a) beepAt(a.currentTime+T.ssd/1000); }
+    if(T.stop){ T.ssd=R.s.variant==='tempo'?0:R.ssd; const a=audio(); if(a) beepAt(a.currentTime+T.ssd/1000); }
   }
   else if(R.phase==='arrow' && now>=R.next){ endTrial(now); }
   if(R.running) requestAnimationFrame(loop);
 }
 function endTrial(now){
   const T=R.trials[R.i];
-  if(T.stop){ T.ok=(T.resp==null); if(R.s.adapt) R.ssd=Math.min(SSD_MAX,Math.max(SSD_MIN,R.ssd+(T.ok?SSD_STEP:-SSD_STEP))); }
+  if(T.stop){ T.ok=(T.resp==null); if(R.s.adapt&&R.s.variant!=='tempo') R.ssd=Math.min(SSD_MAX,Math.max(SSD_MIN,R.ssd+(T.ok?SSD_STEP:-SSD_STEP))); }
   else T.ok=(T.resp===T.dir);
   if(R.s.fb) flash(T.ok?'#1f8a4c':'#c0392b');
   show(null); R.phase='iti'; R.next=now+ITI_MIN+Math.random()*(ITI_MAX-ITI_MIN);
@@ -202,7 +209,9 @@ function finish(aborted){
   const errors=goWrong.length+goMiss.length+stFail.length;
   const pct=x=>(Math.round(x*1000)/10).toFixed(1).replace('.',',')+' %';
   const errRate=done.length?errors/done.length:0;
-  let h='<h2>Auswertung'+(R.probe?' (Probelauf)':'')+'</h2><p class="note">'+done.length+' Durchgänge'+(aborted?' (abgebrochen)':'')+'</p>';
+  let h='<h2>Auswertung'+(R.probe?' (Probelauf)':'')+'</h2><p class="note">'+(R.s.variant==='tempo'?'Tempo-Variante · ':'Klassisch · ')+done.length+' Durchgänge'+(aborted?' (abgebrochen)':'')+'</p>';
+  if(R.s.variant==='tempo'){ h+=tempoResults(done,go,goOk,goWrong,goMiss,st,stOk,stFail,errRate,pct); }
+  else {
   h+='<div class="scoreBox"><div><div class="score '+(errRate<=0.1?'ok':errRate<=0.2?'':'bad')+'">'+pct(errRate)+'</div><div class="note">Fehler gesamt</div></div>'+
      '<div><div class="score">'+pct(st.length?stOk.length/st.length:0)+'</div><div class="note">richtig gestoppt</div></div>'+
      '<div><div class="score">'+(goRT?Math.round(goRT)+' ms':'–')+'</div><div class="note">Ø Reaktionszeit</div></div></div>';
@@ -214,12 +223,35 @@ function finish(aborted){
      kpi(stFail.length,'trotz Piepton gedrückt')+
      kpi(st.length?Math.round(meanSSD)+' ms':'–','Ø Piepton-Verzögerung')+
      kpi(ssrt!=null?ssrt+' ms':'–','Stopp-Reaktionszeit (SSRT, geschätzt)')+'</div>';
+  }
   if(R.early) h+='<p class="note">'+R.early+'× vor dem Pfeil gedrückt (nicht gewertet).</p>';
-  h+='<p class="note">Fehler gesamt = falsche Richtung + nicht gedrückt + trotz Piepton gedrückt, geteilt durch alle Durchgänge. Mit Anpassung wird der Piepton nach jedem erfolgreichen Stopp 50 ms später gespielt (schwerer) und nach jedem Fehler 50 ms früher – so pendelt sich eine Stopp-Quote um 50 % ein. Die SSRT schätzt, wie schnell du eine begonnene Reaktion abbrechen kannst (niedriger = besser).</p>';
+  if(R.s.variant!=='tempo') h+='<p class="note">Fehler gesamt = falsche Richtung + nicht gedrückt + trotz Piepton gedrückt, geteilt durch alle Durchgänge. Mit Anpassung wird der Piepton nach jedem erfolgreichen Stopp 50 ms später gespielt (schwerer) und nach jedem Fehler 50 ms früher – so pendelt sich eine Stopp-Quote um 50 % ein. Die SSRT schätzt, wie schnell du eine begonnene Reaktion abbrechen kannst (niedriger = besser).</p>';
   h+='<div class="row"><button class="big" id="againBtn">Zum Start</button></div>';
   $('resCard').innerHTML=h;$('ovRes').classList.remove('hidden');$('hud').textContent='';
   $('againBtn').onclick=()=>{$('ovRes').classList.add('hidden');$('ovStart').classList.remove('hidden');};
 }
+function tempoResults(done,go,goOk,goWrong,goMiss,st,stOk,stFail,errRate,pct){
+  const rts=goOk.map(T=>T.rt).sort((a,b)=>a-b); const winMs=R.s.win*1000;
+  const med=rts.length?rts[Math.floor((rts.length-1)/2)]:null, avg=rts.length?rts.reduce((a,b)=>a+b,0)/rts.length:null;
+  const acc=done.length?(goOk.length+stOk.length)/done.length:0;
+  const speed=med!=null?Math.max(0,Math.min(1,(winMs-med)/(winMs-250))):0;
+  const total=0.5*acc+0.5*speed; const p0=x=>Math.round(x*100)+' %';
+  const fast=rts.filter(x=>x<400).length;
+  let h='<div class="scoreBox"><div><div class="score">'+p0(total)+'</div><div class="note">Gesamtwert<br>(50 % Genauigkeit, 50 % Tempo)</div></div>'+
+    '<div><div class="score">'+(med!=null?Math.round(med)+' ms':'–')+'</div><div class="note">Reaktionszeit (Median)</div></div>'+
+    '<div><div class="score '+(errRate<=0.1?'ok':errRate<=0.2?'':'bad')+'">'+pct(errRate)+'</div><div class="note">Fehler gesamt</div></div></div>';
+  h+='<div class="kpis">'+kpi(p0(acc),'Genauigkeit (alle Durchgänge richtig)')+kpi(p0(speed),'Tempo-Wert (je schneller, desto höher)')+
+    kpi(avg!=null?Math.round(avg)+' ms':'–','Ø Reaktionszeit')+kpi(rts.length?Math.round(rts[0])+' ms':'–','schnellste Reaktion')+
+    kpi(rts.length?Math.round(rts[rts.length-1])+' ms':'–','langsamste Reaktion')+kpi(rts.length?p0(fast/rts.length):'–','Reaktionen unter 400 ms')+'</div>';
+  h+='<h3>Pfeile ohne Piepton ('+go.length+')</h3><div class="kpis">'+kpi(goOk.length,'richtig gedrückt')+kpi(goWrong.length,'falsche Richtung')+kpi(goMiss.length,'nicht/zu spät gedrückt')+'</div>';
+  h+='<h3>Pfeile mit Piepton ('+st.length+')</h3><div class="kpis">'+kpi(stOk.length+' <span class="note">('+pct(st.length?stOk.length/st.length:0)+')</span>','richtig nicht gedrückt')+kpi(stFail.length,'trotz Piepton gedrückt')+'</div>';
+  // Verlauf in Vierteln
+  const q=Math.ceil(done.length/4); h+='<h3>Verlauf</h3><table class="res"><tr><th>Abschnitt</th><th>Ø Reaktionszeit</th><th>Fehler</th></tr>';
+  for(let i=0;i<4&&i*q<done.length;i++){ const part=done.slice(i*q,(i+1)*q); const ok=part.filter(T=>!T.stop&&T.resp===T.dir).map(T=>T.rt);
+    const err=part.filter(T=>T.stop?T.resp!=null:T.resp!==T.dir).length;
+    h+='<tr><td>'+(i+1)+'. Viertel</td><td>'+(ok.length?Math.round(ok.reduce((a,b)=>a+b,0)/ok.length)+' ms':'–')+'</td><td>'+err+' / '+part.length+'</td></tr>'; }
+  h+='</table><p class="note">Genauigkeit = richtig gedrückte Pfeile + richtig gestoppte Pieptöne, geteilt durch alle Durchgänge. Tempo-Wert: Median-Reaktionszeit von 250 ms = 100 %, am Ende der Reaktionszeit ('+String(R.s.win).replace('.',',')+' s) = 0 %. Der Piepton kommt gleichzeitig mit dem Pfeil – erst hinhören, dann drücken kostet Zeit, zu schnell drücken kostet Stopps.</p>';
+  return h; }
 function kpi(v,t){return '<div class="kpi"><div class="v">'+v+'</div><div class="t">'+t+'</div></div>';}
 $('startBtn').onclick=()=>start(false);
 $('probeBtn').onclick=()=>start(true);
