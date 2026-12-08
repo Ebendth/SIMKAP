@@ -447,7 +447,7 @@ function settings(){
           mode:$('modeRnd').checked?'zufall':'fest', pre:$('preRnd').checked?'zufall':'original', fb:$('setFb').checked};
 }
 // Uhrzeiten (relativ zur Uhr) für Fragen 21–75
-function clockPlan(random){
+function clockPlanBase(random){
   const ks=[]; for(let k=CLK_Q;k<=Q.length;k++) ks.push(k);
   for(let attempt=0;attempt<500;attempt++){
     // Gewichte je Abstand: fest = gleich, zufällig = 0.5..1.5
@@ -468,21 +468,52 @@ function clockPlan(random){
     let ok=true; for(let k=CLK_Q;k<Q.length;k++) if(T[k+1]-T[k]<MIN_GAP-0.01){ok=false;break;}
     if(ok||!random) return T;
   }
-  return clockPlan(false);
+  return clockPlanBase(false);
+}
+// Sperrzeiten: Während das Antwortfenster einer Zeitaufgabe offen ist (Uhrzeit ± Toleranz),
+// wird keine Frage gestellt; eine Frage davor muss fertig abgespielt sein (+3 s), danach 2 s Luft.
+const PRE_PAD=3, POST_PAD=2, LEAD_HARD=15;
+const durOf=k=>(DATA.dur&&DATA.dur[k-1])||6;
+function blockedZones(tol){ return Q.filter(q=>q.deadline!=null).map(q=>({n:q.n,a:q.deadline-tol,b:q.deadline+tol+POST_PAD})); }
+function conflict(k,t,Z){ const e=t+durOf(k)+PRE_PAD; return Z.find(z=>z.n!==k && t<z.b && e>z.a); }
+function repairPlan(T,tol){
+  const Z=blockedZones(tol), R={}; R[CLK_Q]=T[CLK_Q];
+  for(let k=CLK_Q;k<=Q.length;k++){
+    let t=k===CLK_Q?T[k]:Math.max(T[k],R[k-1]+Math.max(MIN_GAP,durOf(k-1)+1.5));
+    for(let guard=0;guard<20;guard++){
+      const z=conflict(k,t,Z); if(!z) break;
+      const early=z.a-durOf(k)-PRE_PAD, minT=k===CLK_Q?-1e9:R[k-1]+Math.max(MIN_GAP,durOf(k-1)+1.5);
+      t=(early>=minT && Math.abs(early-T[k])<Math.abs(z.b-T[k]))?early:z.b;
+    }
+    R[k]=t;
+  }
+  return R;
+}
+function planOk(T,tol){
+  const Z=blockedZones(tol);
+  for(let k=CLK_Q;k<=Q.length;k++){ if(conflict(k,T[k],Z)) return false;
+    const q=Q[k-1]; if(q.deadline!=null && q.deadline-T[k]<LEAD_HARD) return false;
+    if(k>CLK_Q && T[k]-T[k-1]<Math.max(MIN_GAP,durOf(k-1)+1.5)-0.01) return false; }
+  return true;
+}
+function clockPlan(random,tol){
+  tol=tol==null?5:tol;
+  for(let i=0;i<(random?300:1);i++){ const R=repairPlan(clockPlanBase(random),tol); if(planOk(R,tol)||!random) return R; }
+  return repairPlan(clockPlanBase(false),tol);
 }
 function schedule(st,T){
   const c0=st.start+(CLK_Q-1)*st.int;
   return Q.map((q,i)=> q.n<CLK_Q ? st.start+i*st.int : c0+T[q.n]);
 }
 function updateInfo(){
-  const st=settings(), T=clockPlan(false), sch=schedule(st,T), c0=sch[CLK_Q-1];
+  const st=settings(), T=clockPlan(false,st.tol), sch=schedule(st,T), c0=sch[CLK_Q-1];
   const lastDl=Math.max(...Q.filter(q=>q.deadline).map(q=>q.deadline));
-  const end=c0+lastDl+st.tol+10;
+  const end=Math.max(c0+lastDl+st.tol+10, sch[sch.length-1]+durOf(Q.length)+10);
   const gaps=[]; for(let k=CLK_Q;k<Q.length;k++) gaps.push(T[k+1]-T[k]);
   let s='Fragen 1–20 im Abstand von '+st.int+' s, dann startet die Uhr mit Frage 21. ';
   s+= st.mode==='fest'
-    ? 'Fester Ablauf: Fragen 21–75 bis Uhr 17:30, Abstände '+Math.round(Math.min(...gaps))+'–'+Math.round(Math.max(...gaps))+' s, Zeitaufgaben 30–120 s vor ihrer Uhrzeit.'
-    : 'Zufällige Abstände: Fragen 21–75 bis Uhr 17:30, Abstände jedes Mal neu (mind. '+MIN_GAP+' s), Zeitaufgaben 30–120 s vor ihrer Uhrzeit.';
+    ? 'Fester Ablauf: Fragen 21–75 bis Uhr 17:30, Abstände '+Math.round(Math.min(...gaps))+'–'+Math.round(Math.max(...gaps))+' s, Zeitaufgaben 30–120 s vor ihrer Uhrzeit. Während ein Antwortfenster offen ist, kommt keine neue Frage.'
+    : 'Zufällige Abstände: Fragen 21–75 bis Uhr 17:30, Abstände jedes Mal neu (mind. '+MIN_GAP+' s), Zeitaufgaben 30–120 s vor ihrer Uhrzeit. Während ein Antwortfenster offen ist, kommt keine neue Frage.';
   s+=' Gesamtdauer ca. '+fmt(end)+'.';
   $('setInfo').textContent=s; store('simkap_set',st);
   return {end};
